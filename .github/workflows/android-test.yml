@@ -28,7 +28,7 @@ jobs:
         working-directory: apps/client
         run: |
           flutter pub get --enforce-lockfile
-          flutter build apk --debug --no-pub --target-platform android-arm64 --build-name=0.11.0 --build-number=$((18 + GITHUB_RUN_NUMBER))
+          flutter build apk --debug --dart-define=PILLXA_LOCAL_TEST=true --no-pub --target-platform android-arm64 --build-name=0.11.0 --build-number=$((18 + GITHUB_RUN_NUMBER))
           apk=build/app/outputs/flutter-apk/app-debug.apk
           tools="$ANDROID_HOME/build-tools/36.0.0"
           "$tools/aapt" dump badging "$apk" > badging.txt

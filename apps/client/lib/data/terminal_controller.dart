@@ -128,6 +128,18 @@ class TerminalController extends ChangeNotifier {
     notifyListeners();
   }
 
+  // Local diagnostics never restore credentials, register devices or sync tasks.
+  Future<void> initializeLocalTest() => run(() async {
+    _subscription ??= host.updates.listen(_accept);
+    await host.initialize();
+    _accept(Map<String, dynamic>.from(await host.command('view') as Map));
+    initialized = true;
+    nearbyDevices = (await host.command('ports') as List)
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+  });
+
   Future<void> initialize() async {
     if (_subscription != null) {
       await run(() async {
