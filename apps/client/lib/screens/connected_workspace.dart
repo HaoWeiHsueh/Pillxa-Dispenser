@@ -3,7 +3,7 @@ import '../widgets/dialog_confirmation.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart'
-    show defaultTargetPlatform, TargetPlatform, kIsWeb;
+    show defaultTargetPlatform, TargetPlatform, kIsWeb, kDebugMode;
 import 'package:flutter/services.dart';
 import 'package:pillxai_api_client/api.dart' as api;
 
@@ -631,7 +631,9 @@ class _ConnectedWorkspaceState extends State<ConnectedWorkspace>
   );
 
   Widget _buildWorkspace(BuildContext context) {
-    if (restoringLogin || restoreError != null) {
+    final hideAccount = const bool.fromEnvironment('PILLXA_HIDE_ACCOUNT_UI') &&
+        kDebugMode && !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+    if (restoringLogin || restoreError != null || (hideAccount && backend.account == null)) {
       return Scaffold(
         body: SafeArea(
           child: Center(
@@ -646,18 +648,23 @@ class _ConnectedWorkspaceState extends State<ConnectedWorkspace>
                 if (restoringLogin) ...[
                   const CircularProgressIndicator(),
                   const SizedBox(height: 16),
-                  const Text('正在恢复登录…'),
+                  Text(hideAccount ? '正在打开工作区…' : '正在恢复登录…'),
                 ] else ...[
-                  Text(restoreError!),
+                  Text(hideAccount
+                      ? (restoreError == null
+                          ? '测试会话已失效或尚未配置，请联系管理员重新授权。'
+                          : '工作区暂时无法打开，请检查网络后重试。')
+                      : restoreError!),
                   const SizedBox(height: 16),
                   FilledButton(
                     onPressed: _restoreLogin,
                     child: const Text('重试'),
                   ),
-                  TextButton(
-                    onPressed: () => setState(() => restoreError = null),
-                    child: const Text('使用账号密码登录'),
-                  ),
+                  if (!hideAccount)
+                    TextButton(
+                      onPressed: () => setState(() => restoreError = null),
+                      child: const Text('使用账号密码登录'),
+                    ),
                 ],
               ],
             ),
@@ -680,7 +687,7 @@ class _ConnectedWorkspaceState extends State<ConnectedWorkspace>
       displayName: account.displayName,
       roleLabel: roleLabel,
       onSelect: (value) => setState(() => page = value),
-      onSignOut: _logout,
+      onSignOut: hideAccount ? null : _logout,
       onExit: kIsWeb ? null : _requestClose,
       child: Column(
         children: [

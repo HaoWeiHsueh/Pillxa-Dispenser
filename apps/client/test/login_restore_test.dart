@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:flutter/foundation.dart' show ValueKey;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -101,6 +102,21 @@ void main() {
     expect(paths, ['/auth/me', '/auth/me']);
     expect(find.text('重试'), findsOneWidget);
   });
+
+  if (const bool.fromEnvironment('PILLXA_HIDE_ACCOUNT_UI')) {
+    testWidgets('Test never displays credentials without a valid session', (tester) async {
+      await tester.pumpWidget(PillxaiApp(backend: start()));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('重新授权'), findsOneWidget);
+      expect(find.text('使用账号密码登录'), findsNothing);
+      expect(paths, isEmpty);
+      await store.write(server, 'fixture');
+      await tester.pumpWidget(PillxaiApp(key: const ValueKey('expired'), backend: start(status: 401)));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('重新授权'), findsOneWidget);
+      expect(paths, ['/auth/me']);
+    });
+  }
 
   test('Expired sessions are discarded', () async {
     await store.write(server, 'fixture');

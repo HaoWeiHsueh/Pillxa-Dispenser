@@ -29,7 +29,7 @@ class WorkspaceSidebar extends StatelessWidget {
   static const double railWidth = 76;
   static const double fullWidth = 232;
   final VoidCallback onToggle;
-  final VoidCallback onSignOut;
+  final VoidCallback? onSignOut;
   final VoidCallback? onExit;
   final String displayName;
   final String roleLabel;
@@ -105,7 +105,24 @@ class WorkspaceSidebar extends StatelessWidget {
                   _item(0, Icons.article_outlined, '处方管理', expansion),
                 ],
               ),
-              _accountMenu(expansion),
+              if (onSignOut != null)
+                _accountMenu(expansion)
+              else
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 20),
+                  child: AppActionMenu(
+                    tooltip: '更多操作',
+                    actions: [
+                      AppMenuAction('设置', () => onSelect(2), icon: Icons.settings_outlined),
+                      if (onExit != null)
+                        AppMenuAction('关闭软件', onExit, icon: Icons.power_settings_new),
+                    ],
+                    child: const Padding(
+                      padding: EdgeInsets.all(12),
+                      child: Icon(Icons.more_horiz_rounded),
+                    ),
+                  ),
+                ),
             ],
           ),
         ),

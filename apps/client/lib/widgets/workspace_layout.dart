@@ -19,7 +19,7 @@ class WorkspaceLayout extends StatefulWidget {
 
   final int selected;
   final ValueChanged<int> onSelect;
-  final VoidCallback onSignOut;
+  final VoidCallback? onSignOut;
   final VoidCallback? onExit;
   final Widget child;
   final String displayName;
@@ -51,9 +51,9 @@ class _WorkspaceLayoutState extends State<WorkspaceLayout> {
         if (phone) closeDrawer();
         widget.onSelect(page);
       },
-      onSignOut: () {
+      onSignOut: widget.onSignOut == null ? null : () {
         if (phone) closeDrawer();
-        widget.onSignOut();
+        widget.onSignOut!();
       },
       onExit: widget.onExit == null
           ? null

@@ -1,8 +1,3 @@
-import 'package:flutter/foundation.dart'
-    show kDebugMode, kIsWeb, defaultTargetPlatform, TargetPlatform;
-
-import 'screens/local_test_home.dart';
-
 import 'package:flutter/material.dart';
 
 import 'data/android_runtime_stub.dart'
@@ -89,13 +84,7 @@ class _PillxaiAppState extends State<PillxaiApp> {
     supportedLocales: const [Locale('zh', 'CN')],
     localizationsDelegates: GlobalMaterialLocalizations.delegates,
     theme: createTheme(accent: accent),
-    home:
-        const bool.fromEnvironment('PILLXA_LOCAL_TEST') &&
-            kDebugMode &&
-            !kIsWeb &&
-            defaultTargetPlatform == TargetPlatform.android
-        ? LocalTestHome(host: widget.terminalHost)
-        : _previewMode
+    home: _previewMode
         ? Builder(builder: _buildHome)
         : ConnectedWorkspace(
             backend: widget.backend,
