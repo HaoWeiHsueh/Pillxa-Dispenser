@@ -101,23 +101,15 @@ class ExecutionEngine {
   Uint8List? _pendingBytes;
   int _sendAttempts = 0;
   bool _disconnectHandled = false;
-  String? _releasingStallNotice;
-  // Only valid on this live connection. Restoring a journal always requires review.
+  // Only incidents reported on this live link can be cleared on this link.
+  final _liveStalls = <int, int>{};
+  final _stallReports = <Map<String, dynamic>>[];
   bool _pausedBeforeStall = false;
-  String? _finishDuringStall;
   String? _finishDuringCleaning;
-  int? get retryStallMotor =>
-      state.phase == ExecutionPhase.handlingStall &&
-          _releasingStall &&
-          _deadline == null
-      ? int.parse(state.pending!.split('_').last)
-      : null;
   List<Map<String, dynamic>> get stallNotices => [
     for (final value in journal.setting('stall_notices') as List? ?? [])
       Map<String, dynamic>.from(value as Map),
   ];
-  bool get _releasingStall =>
-      state.pending == 'release_stall_2' || state.pending == 'release_stall_3';
   bool _polling = false;
   bool storageFailed = false;
 
@@ -219,7 +211,7 @@ class ExecutionEngine {
     'claim_intent': journal.setting('claim_intent'),
     'disconnect_notice': journal.setting('disconnect_notice'),
     'stall_notices': stallNotices,
-    'retry_stall_motor': retryStallMotor,
+    'stall_reports': _stallReports.map((n) => Map.of(n)).toList(),
     'learning_results':
         task?.learningResults.map((r) => r.toJson()).toList() ??
         journal.setting('latest_learning_results') ??
@@ -266,6 +258,8 @@ class ExecutionEngine {
     if (state.phase == ExecutionPhase.deleting) {
       throw StateError('任务正在删除，不能连接设备。');
     }
+    _liveStalls.clear();
+    _stallReports.clear();
     transport = next;
     decoder = FeedbackDecoder();
     // Establishing a connection (including its initial drain) is not an
@@ -300,6 +294,10 @@ class ExecutionEngine {
     // Old buffered replies cannot authorize a command.
     for (final event in decoder.add(buffered)) {
       _raw(event.raw);
+      // A buffered alarm is actionable. Buffered releases are never trusted.
+      if (event.kind == DeviceEventKind.stalled) {
+        _reportStall(event.count!, event.stallId);
+      }
       if (event.kind == DeviceEventKind.initialized && active) {
         state.resetObserved = true;
         _save('reset_observed');
@@ -309,6 +307,8 @@ class ExecutionEngine {
 
   Future<void> disconnect() async {
     await transport?.close();
+    _liveStalls.clear();
+    _stallReports.clear();
     state.connected = false;
     _clearRecognition();
     observedUid = null;
@@ -722,44 +722,6 @@ class ExecutionEngine {
           (state.phase == ExecutionPhase.openingForReview ||
               state.openPurpose == 'skip_review'));
 
-  Future<void> releaseStall(int motor) async {
-    if (!state.stalledMotors.contains(motor) || ![2, 3].contains(motor)) {
-      throw StateError('没有对应的待解除堵转。');
-    }
-    if (retryStallMotor == motor) {
-      // Drain a late ACK before staff explicitly repeat the same command.
-      final noticeId = stallNotices.firstWhere(
-        (n) => n['motor'] == motor,
-      )['id'];
-      await tick();
-      if (!state.stalledMotors.contains(motor)) return;
-      if (retryStallMotor != motor ||
-          !stallNotices.any((n) => n['id'] == noticeId)) {
-        throw StateError('堵转状态已变化，请重新核对。');
-      }
-      state.pending = null;
-    }
-    if (state.pending != null) throw StateError('请等待当前命令处理完成。');
-    _releasingStallNotice =
-        stallNotices
-                .where((notice) => notice['motor'] == motor)
-                .firstOrNull?['id']
-            as String?;
-    final writeOnly = _outsideDispensing;
-    if (state.phase == ExecutionPhase.handlingStall) {
-      state.message = '已请求解除 $motor 号电机堵转，等待机器确认。';
-    }
-    await _send('release_stall_$motor');
-    if (writeOnly) {
-      state.pending = null;
-      _pendingBytes = null;
-      _deadline = null;
-      _clearReleasedMotor(motor);
-      state.message = '已发送 $motor 号电机解除堵转指令。';
-      _save('stall_release_written', {'motor': motor});
-    }
-  }
-
   void _clearReleasedMotor(int motor) {
     state.stalledMotors.remove(motor);
     journal.setSetting('stall_notices', [
@@ -769,26 +731,53 @@ class ExecutionEngine {
   }
 
   Future<void> confirmStallNotice(String id, {required bool release}) async {
+    if (release) throw StateError('请使用设备上的实体按钮解除堵转。');
+    if (_stallReports.any((n) => n['id'] == id)) {
+      _stallReports.removeWhere((n) => n['id'] == id);
+      return;
+    }
     final notice = stallNotices
         .where((notice) => notice['id'] == id)
         .firstOrNull;
     if (notice == null) throw StateError('堵转状态已变化，请重新核对。');
-    if (release) await releaseStall(notice['motor'] as int);
     journal.setSetting('stall_notices', [
       for (final current in stallNotices)
         if (current['id'] == id) {...current, 'seen': true} else current,
     ]);
   }
 
-  void _reportStall(int motor) {
+  String _stallKey(int motor) {
+    final config = journal.setting('connection') as Map?;
+    final device = config?['device_id'] ?? config?['port'] ?? 'local';
+    return 'cleared_stall:$device:$motor';
+  }
+
+  bool _reportStall(int motor, int? incident) {
     final notices = stallNotices;
-    final previous = notices
-        .where((notice) => notice['motor'] == motor)
-        .firstOrNull;
-    // Repeated reports share one visible alert. A new report during release
-    // gets a new identity, so a delayed ACK cannot clear the new blockage.
+    final previous = notices.where((n) => n['motor'] == motor).firstOrNull;
+    final key = _stallKey(motor);
+    if (incident != null) {
+      final cleared = journal.setting(key) as int? ?? 0;
+      if (incident <= cleared) return false;
+      final pending = previous?['source'] == key
+          ? (previous?['incident'] as int?)
+          : null;
+      if (pending != null && incident < pending) return false;
+      if (pending == incident) {
+        _liveStalls[motor] = incident;
+        if (!state.stalledMotors.contains(motor)) {
+          state.stalledMotors.add(motor);
+        }
+        return false;
+      }
+    }
+    _stallReports.removeWhere((n) => n['motor'] == motor);
+    _liveStalls.remove(motor);
     final renew =
-        previous == null || previous['seen'] == true || _releasingStall;
+        previous == null ||
+        previous['seen'] == true ||
+        previous['incident'] != incident ||
+        previous['source'] != key;
     journal.setSetting('stall_notices', [
       for (final notice in notices)
         if (notice['motor'] != motor) notice,
@@ -798,12 +787,47 @@ class ExecutionEngine {
         {
           'id': newExecutionId(),
           'motor': motor,
+          'source': key,
+          if (incident != null) 'incident': incident,
           'seen': false,
           'owner_id': task?.ownerId,
           'task_id': task?.id,
         },
     ]);
+    if (incident != null) {
+      _liveStalls[motor] = incident;
+    }
     if (!state.stalledMotors.contains(motor)) state.stalledMotors.add(motor);
+    return true;
+  }
+
+  void _hardwareClear(DeviceEvent event) {
+    final motor = event.count!;
+    if (event.stallId == null || _liveStalls[motor] != event.stallId) return;
+    final notice = stallNotices.where((n) => n['motor'] == motor).firstOrNull;
+    if (notice == null ||
+        notice['incident'] != event.stallId ||
+        notice['source'] != _stallKey(motor)) {
+      return;
+    }
+    _liveStalls.remove(motor);
+    _clearReleasedMotor(motor);
+    journal.setSetting(_stallKey(motor), event.stallId);
+    _stallReports.add({
+      ...notice,
+      'id': newExecutionId(),
+      'cleared': true,
+      'seen': false,
+    });
+    // A release is not authorization to resume dispensing or auto-close a tray.
+    if ((state.phase == ExecutionPhase.handlingStall ||
+            state.phase == ExecutionPhase.collecting) &&
+        state.stalledMotors.isEmpty) {
+      _nextCommand = null;
+      state.phase = ExecutionPhase.recovery;
+      state.message = '设备已报告堵转解除。请现场核对本批进度，系统不会自动继续摆药。';
+    }
+    _save('feedback', event.toJson());
   }
 
   Future<void> stopForCancel() async {
@@ -811,10 +835,6 @@ class ExecutionEngine {
       throw StateError('没有可结束的任务。');
     }
     state.cancelRequested = true;
-    if (retryStallMotor != null) {
-      _fault('解除堵转仍未确认，不能确认停转，请现场停机核对。');
-      return;
-    }
     _nextCommand = null;
     state.phase = ExecutionPhase.stopping;
     _save('cancel_intent');
@@ -920,6 +940,8 @@ class ExecutionEngine {
     _pendingBytes = null;
     _nextCommand = null;
     decoder = FeedbackDecoder();
+    _liveStalls.clear();
+    _stallReports.clear();
     journal.setSetting('stall_notices', null);
     if (active && state.exitCurrentComplete != null) {
       _fault('退出期间连接中断，机器位置未知，已保存进度供现场核对。');
@@ -940,6 +962,8 @@ class ExecutionEngine {
   void finishDiscard() {
     if (state.phase != ExecutionPhase.deleting) throw StateError('没有删除意图。');
     journal.discard(task!.id);
+    _liveStalls.clear();
+    _stallReports.clear();
     journal.setSetting('stall_notices', null);
     task = null;
     state = ExecutionState();
@@ -1031,15 +1055,6 @@ class ExecutionEngine {
           !now().isBefore(_deadline!)) {
         if (state.acknowledged) {
           _fault('等待 DONE 超时，动作失败，请核对现场。');
-        } else if (_releasingStall) {
-          if (state.phase == ExecutionPhase.handlingStall) {
-            // Keep the command associated: ACK carries no command or motor ID.
-            _deadline = null;
-            state.message = '机器尚未确认解除。请停止投料，可重新处理该电机；仍在接收当前药物进度。';
-            _save('stall_release_unconfirmed', {'command': state.pending});
-          } else {
-            _fault('解除堵转未收到 ACK，解除尚未确认；连接与接收保持。');
-          }
         } else if (state.phase == ExecutionPhase.openingForReview &&
             !['stop_review', 'exit', 'open'].contains(state.pending)) {
           _fault('机器报错前的命令尚未确认，不能重发或继续开仓。');
@@ -1102,6 +1117,14 @@ class ExecutionEngine {
     ].contains(state.phase)) {
       return;
     }
+    if (event.kind == DeviceEventKind.initialized) {
+      _liveStalls.clear();
+      _stallReports.clear();
+    }
+    if (event.kind == DeviceEventKind.stallCleared) {
+      _hardwareClear(event);
+      return;
+    }
     if (event.kind == DeviceEventKind.rfid) {
       observedUid = event.uid;
       observedAt = DateTime.now().toUtc();
@@ -1111,7 +1134,7 @@ class ExecutionEngine {
       observedAt = null;
     }
     if (event.kind == DeviceEventKind.stalled) {
-      _reportStall(event.count!);
+      if (!_reportStall(event.count!, event.stallId)) return;
       if (!active) _save('feedback', event.toJson());
     }
     if (event.kind == DeviceEventKind.acknowledged &&
@@ -1214,7 +1237,6 @@ class ExecutionEngine {
             ExecutionPhase.paused,
           ].contains(state.phase)) {
         _pausedBeforeStall = state.phase == ExecutionPhase.paused;
-        _finishDuringStall = null;
         state.phase = ExecutionPhase.handlingStall;
         state.message = '请停止投料，排查并解除电机堵转。';
         _save('batch_stalled', {'motor': event.count});
@@ -1229,10 +1251,6 @@ class ExecutionEngine {
     }
     if (event.kind == DeviceEventKind.counterError) {
       if (state.counterErrorBatch == state.batch) return;
-      if (retryStallMotor != null) {
-        _fault('计数报错且解除堵转仍未确认，请现场停机核对。');
-        return;
-      }
       if (state.matrixIssued &&
           [
             ExecutionPhase.starting,
@@ -1503,8 +1521,6 @@ class ExecutionEngine {
         state.phase == ExecutionPhase.handlingStall) {
       if (_pausedBeforeStall || state.count != batch.total) {
         _fault('堵转期间完成反馈与当前批次状态不一致。');
-      } else {
-        _finishDuringStall = event.raw;
       }
       return;
     }
@@ -1687,36 +1703,6 @@ class ExecutionEngine {
         }
       case 'manual_gate':
         state.message = '开口设置已下发，请核对现场。';
-      case 'release_stall_2':
-      case 'release_stall_3':
-        final motor = int.parse(command.split('_').last);
-        final notice = stallNotices
-            .where((notice) => notice['motor'] == motor)
-            .firstOrNull;
-        if (notice?['id'] != _releasingStallNotice) {
-          state.message = '机器再次报告堵转，请重新排查。';
-          break;
-        }
-        _clearReleasedMotor(motor);
-        if (state.phase == ExecutionPhase.handlingStall &&
-            state.stalledMotors.isEmpty) {
-          state.phase = _pausedBeforeStall
-              ? ExecutionPhase.paused
-              : ExecutionPhase.running;
-          state.message = _pausedBeforeStall
-              ? '电机堵转已处理，本药仍暂停。'
-              : '电机堵转已处理，继续当前药物。';
-          _save('command_done', {'command': command});
-          final finish = _finishDuringStall;
-          _finishDuringStall = null;
-          if (finish != null) _finishBatch(finish);
-          return;
-        }
-        state.message = state.stalledMotors.isNotEmpty
-            ? '已收到解除堵转 ACK，仍有其他电机待处理。'
-            : state.phase == ExecutionPhase.reviewingCount
-            ? '堵转已解除，请逐格核对当前药物并按计划补齐。'
-            : '已收到解除堵转 ACK，请核对现场后继续原批次。';
     }
     _save('command_done', {'command': command});
   }
@@ -1757,8 +1743,6 @@ class ExecutionEngine {
       'resume' => Stm32Commands.resume(),
       'exit' => Stm32Commands.exitMedicine(),
       'manual_gate' => Stm32Commands.setGate(gate!),
-      'release_stall_2' => Stm32Commands.releaseStall(2),
-      'release_stall_3' => Stm32Commands.releaseStall(3),
       _ => throw ArgumentError(command),
     };
     state.pending = command;
@@ -1782,11 +1766,7 @@ class ExecutionEngine {
     });
     try {
       await transport!.write(bytes);
-      _deadline = now().add(
-        _releasingStall && state.phase == ExecutionPhase.handlingStall
-            ? commandTimeout
-            : ackTimeout,
-      );
+      _deadline = now().add(ackTimeout);
       _save(retry ? 'retry_written' : 'written', {
         'command': command,
         'attempt': _sendAttempts,

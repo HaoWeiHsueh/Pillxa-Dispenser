@@ -170,15 +170,19 @@ class _ConnectedWorkspaceState extends State<ConnectedWorkspace>
         backend.account == null) {
       return;
     }
-    final notice = (current.view['stall_notices'] as List? ?? [])
-        .cast<Map>()
-        .where(
-          (notice) =>
-              notice['seen'] != true &&
-              (notice['owner_id'] == null ||
-                  notice['owner_id'] == backend.account!.id),
-        )
-        .firstOrNull;
+    final notice =
+        [
+              ...?current.view['stall_notices'] as List?,
+              ...?current.view['stall_reports'] as List?,
+            ]
+            .cast<Map>()
+            .where(
+              (notice) =>
+                  notice['seen'] != true &&
+                  (notice['owner_id'] == null ||
+                      notice['owner_id'] == backend.account!.id),
+            )
+            .firstOrNull;
     if (notice == null) return;
     stallDialogOpen = true;
     WidgetsBinding.instance.addPostFrameCallback((_) async {

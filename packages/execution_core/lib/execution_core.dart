@@ -32,6 +32,7 @@ enum DeviceEventKind {
   barcodeAppeared,
   barcodeDisappeared,
   stalled,
+  stallCleared,
   unknown,
   malformed,
 }
@@ -43,6 +44,7 @@ final class DeviceEvent {
     this.kind,
     this.raw, {
     this.count,
+    this.stallId,
     this.width,
     this.uid,
     this.barcode,
@@ -51,6 +53,7 @@ final class DeviceEvent {
   final DeviceEventKind kind;
   final String raw;
   final int? count;
+  final int? stallId;
   final String? width;
   final String? uid;
   final String? barcode;
@@ -58,6 +61,7 @@ final class DeviceEvent {
   Map<String, Object?> toJson() => {
     'kind': kind.name,
     'raw': raw,
+    if (stallId != null) 'stall_id': stallId,
     if (count != null) 'count': count,
     if (width != null) 'width': width,
     if (uid != null) 'uid': uid,

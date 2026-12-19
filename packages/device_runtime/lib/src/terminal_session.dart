@@ -362,7 +362,7 @@ class TerminalSession {
       case 'gate':
         await engine.setGate((data['value'] as num).toDouble());
       case 'release_stall':
-        await engine.releaseStall(data['motor'] as int);
+        throw StateError('请使用设备上的实体按钮解除堵转。');
       case 'confirm_stall_notice':
         await engine.confirmStallNotice(
           data['id'] as String,

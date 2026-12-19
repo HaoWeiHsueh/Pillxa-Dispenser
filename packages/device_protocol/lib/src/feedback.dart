@@ -63,6 +63,22 @@ final class FeedbackDecoder {
 
 DeviceEvent parseFeedback(String raw) {
   final line = raw.trim();
+  // A release must name the exact incident. Never infer one from ACK or DONE.
+  final stall = RegExp(r'^(stalled|stall_cleared):([23]):([1-9][0-9]{0,9})$')
+      .firstMatch(raw);
+  if (stall != null) {
+    final id = int.parse(stall[3]!);
+    if (id <= 0xffffffff) {
+      return DeviceEvent(
+        stall[1] == 'stalled'
+            ? DeviceEventKind.stalled
+            : DeviceEventKind.stallCleared,
+        raw,
+        count: int.parse(stall[2]!),
+        stallId: id,
+      );
+    }
+  }
   const exact = {
     'ACK': DeviceEventKind.acknowledged,
     'DONE': DeviceEventKind.actionDone,

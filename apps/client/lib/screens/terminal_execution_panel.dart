@@ -271,8 +271,7 @@ class TerminalExecutionPanel extends StatelessWidget {
                             terminal.busy ||
                                 !terminal.ownTask ||
                                 !terminal.connected ||
-                                (terminal.state['pending'] != null &&
-                                    terminal.view['retry_stall_motor'] != motor)
+                                terminal.state['pending'] != null
                             ? null
                             : () {
                                 final notice =
@@ -294,7 +293,7 @@ class TerminalExecutionPanel extends StatelessWidget {
                                   );
                                 }
                               },
-                        child: Text('处理 $motor 号电机堵转'),
+                        child: Text('查看 $motor 号电机堵转提示'),
                       ),
                   ],
                   if (phase == 'recovery') ...[

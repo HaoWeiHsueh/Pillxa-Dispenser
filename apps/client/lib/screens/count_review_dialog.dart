@@ -99,23 +99,7 @@ class CountReviewDialog extends StatelessWidget {
                             notice: Map<String, dynamic>.from(notice),
                           ),
                         ),
-                  child: Text('处理 ${notice['motor']} 号电机堵转'),
-                ),
-            for (final notice
-                in (terminal.view['stall_notices'] as List? ?? []).cast<Map>())
-              if (notice['seen'] == true)
-                TextButton(
-                  onPressed: terminal.state['pending'] != null
-                      ? null
-                      : () => showDialog<void>(
-                          context: context,
-                          barrierDismissible: false,
-                          builder: (_) => MotorStallDialog(
-                            terminal: terminal,
-                            notice: Map<String, dynamic>.from(notice),
-                          ),
-                        ),
-                  child: Text('处理 ${notice['motor']} 号电机堵转'),
+                  child: Text('查看 ${notice['motor']} 号电机堵转提示'),
                 ),
             if (opened)
               FilledButton(
