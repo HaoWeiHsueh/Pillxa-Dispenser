@@ -94,9 +94,11 @@ class _LoginPageState extends State<LoginPage> {
                                 ),
                               ),
                               const SizedBox(height: 8),
-                              const Text(
-                                '登录 Pillxa，开始今天的工作。',
-                                style: TextStyle(
+                              Text(
+                                widget.onServerAddress == null
+                                      ? '登录 Pillxa，开始今天的工作。'
+                                      : '首次使用请登录。登录有效期间，再次打开会直接进入摆药页。',
+                                style: const TextStyle(
                                   fontSize: 13,
                                   color: Color(0xff777777),
                                 ),

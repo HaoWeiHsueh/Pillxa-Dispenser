@@ -283,7 +283,15 @@ class _ConnectedWorkspaceState extends State<ConnectedWorkspace>
           backend = _connection(address);
         }
       }
-      final restored = await backend.restoreLogin();
+      // Retry session validation only. Never repeat workspace or device startup.
+      bool restored;
+      try {
+        restored = await backend.restoreLogin();
+      } on SaveFailure {
+        await Future<void>.delayed(const Duration(seconds: 2));
+        if (!mounted) return;
+        restored = await backend.restoreLogin();
+      }
       if (restored && mounted) await _openWorkspace();
     } catch (_) {
       if (mounted) restoreError = '暂时无法恢复登录，请检查网络后重试。';
