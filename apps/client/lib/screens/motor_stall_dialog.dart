@@ -94,6 +94,8 @@ class _MotorStallDialogState extends State<MotorStallDialog> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              if ((notice['repeat'] as int? ?? 1) > 1)
+                Text("再次收到设备反馈（第 ${notice['repeat']} 次）"),
               if (cleared) ...[
                 const Text('已收到设备的解除报告。请核对现场，平板不会自动继续摆药。'),
               ] else if (waiting) ...[
@@ -101,6 +103,9 @@ class _MotorStallDialogState extends State<MotorStallDialog> {
                   terminal.connected ? '等待设备重新上报堵转状态。' : '设备连接已断开，无法确认堵转是否解除。',
                 ),
                 const Text('请停止投料，核对现场后再操作。'),
+              ] else if (notice['standalone'] == true) ...[
+                Text('收到 $motor 号电机解除反馈，当前连接没有对应的堵转记录。'),
+                const Text('请现场核对，平板不会自动继续摆药。'),
               ] else if (unverified) ...[
                 const Text('已收到解除报告，但没有故障编号，无法确认是否对应本次堵转。'),
                 const Text('请停止投料并核对设备。平板仍保留堵转保护。'),

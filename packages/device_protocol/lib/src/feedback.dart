@@ -64,7 +64,8 @@ final class FeedbackDecoder {
 DeviceEvent parseFeedback(String raw) {
   final line = raw.trim();
   // Legacy releases are advisory only. They cannot identify an incident.
-  if (raw == 'stall_cleared:2' || raw == 'stall_cleared:3') {
+  if (const {'stall_cleared:2', 'stall_cleared:3', 'unstalled:2', 'unstalled:3'}
+      .contains(raw)) {
     return DeviceEvent(
       DeviceEventKind.stallCleared,
       raw,

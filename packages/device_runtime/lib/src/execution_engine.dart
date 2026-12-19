@@ -103,6 +103,22 @@ class ExecutionEngine {
   bool _disconnectHandled = false;
   // Only incidents reported on this live link can be cleared on this link.
   final _liveStalls = <int, int>{};
+  // The physical button repeats an unnumbered release six times, ~200 ms apart.
+  final _releaseBursts = <int, ({DateTime last, int frames})>{};
+
+  bool _repeatRelease(int motor) {
+    final previous = _releaseBursts[motor];
+    final at = now();
+    final gap = previous == null ? null : at.difference(previous.last);
+    if (previous != null && previous.frames < 6 && gap != null &&
+        !gap.isNegative && gap < const Duration(milliseconds: 500)) {
+      _releaseBursts[motor] = (last: at, frames: previous.frames + 1);
+      return true;
+    }
+    _releaseBursts[motor] = (last: at, frames: 1);
+    return false;
+  }
+
   final _stallReports = <Map<String, dynamic>>[];
   bool _pausedBeforeStall = false;
   String? _finishDuringCleaning;
@@ -134,6 +150,7 @@ class ExecutionEngine {
 
   void _invalidateStallLink() {
     _liveStalls.clear();
+    _releaseBursts.clear();
     _stallReports.clear();
     if (stallNotices.isNotEmpty) {
       _storeStalls([
@@ -299,6 +316,7 @@ class ExecutionEngine {
       throw StateError('任务正在删除，不能连接设备。');
     }
     _liveStalls.clear();
+    _releaseBursts.clear();
     _stallReports.clear();
     transport = next;
     decoder = FeedbackDecoder();
@@ -792,6 +810,7 @@ class ExecutionEngine {
   }
 
   bool _reportStall(int motor, int? incident) {
+    _releaseBursts.remove(motor);
     final notices = stallNotices;
     final previous = notices.where((n) => n['motor'] == motor).firstOrNull;
     final key = _stallKey(motor);
@@ -821,6 +840,22 @@ class ExecutionEngine {
         previous['unverified'] != true &&
         previous['incident'] == incident &&
         previous['source'] == key) {
+      // Refresh the presentation only. Do not replay machine state transitions.
+      if (incident == null && (motor == 2 || motor == 3)) {
+        _storeStalls([
+          for (final item in notices)
+            if (item['motor'] == motor)
+              {
+                ...item,
+                'id': newExecutionId(),
+                'prior_id': item['id'],
+                'repeat': (item['repeat'] as int? ?? 1) + 1,
+                'seen': false,
+              }
+            else
+              item,
+        ]);
+      }
       return false;
     }
     _storeStalls([
@@ -842,6 +877,22 @@ class ExecutionEngine {
 
   void _hardwareClear(DeviceEvent event) {
     final motor = event.count!;
+    final button = event.raw == 'unstalled:2' || event.raw == 'unstalled:3';
+    if (button && _repeatRelease(motor)) return;
+    if (button && !_liveStalls.containsKey(motor)) {
+      // A standalone button press is visible but cannot clear a stored lock.
+      _stallReports.removeWhere((n) => n['motor'] == motor && n['standalone'] == true);
+      _stallReports.add({
+        'id': newExecutionId(),
+        'motor': motor,
+        'unverified': true,
+        'standalone': true,
+        'seen': false,
+        'owner_id': task?.ownerId,
+      });
+      _save('feedback', event.toJson());
+      return;
+    }
     if (!_liveStalls.containsKey(motor) ||
         (event.stallId != null && _liveStalls[motor] != event.stallId))
       return;
@@ -852,14 +903,16 @@ class ExecutionEngine {
       return;
     }
     if (event.stallId == null) {
-      if (notice['unverified'] == true) return;
+      if (!button && notice['unverified'] == true) return;
       _storeStalls([
         for (final item in stallNotices)
           if (item['id'] == notice['id'])
             {
               ...item,
               'id': newExecutionId(),
-              'alarm_id': item['id'],
+              'alarm_id': item['alarm_id'] ?? item['id'],
+              'prior_id': item['id'],
+              'repeat': item['unverified'] == true ? (item['repeat'] as int? ?? 1) + 1 : 1,
               'unverified': true,
               'seen': false,
             }
