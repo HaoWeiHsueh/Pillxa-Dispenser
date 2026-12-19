@@ -17,12 +17,13 @@ import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** RFCOMM byte transport only. No machine commands, reconnects or business state. */
+/** RFCOMM and BLE byte transport only. No machine commands, reconnects or business state. */
 class BluetoothConnection(private val context: Context) {
     private val main = Handler(Looper.getMainLooper())
     private val io = Executors.newSingleThreadExecutor()
     private val guard = Any()
     private val buffer = ByteArrayOutputStream()
+    @Volatile private var ble: BleSerial07? = null
     @Volatile private var socket: BluetoothSocket? = null
     @Volatile private var failure: String? = null
     @Volatile private var failureCode = "bluetooth_io"
@@ -46,12 +47,12 @@ class BluetoothConnection(private val context: Context) {
                 "ports" -> result.success(ports())
                 "close" -> { close(); result.success(null) }
                 "read" -> {
-                    if (socket != null && permitted() && adapter?.isEnabled == false) {
+                    if ((socket != null || ble != null) && permitted() && adapter?.isEnabled == false) {
                         result.error("bluetooth_disconnected", "蓝牙已关闭。", null)
                         return
                     }
                     failure?.let { result.error(failureCode, it, null); return }
-                    check(socket != null) { "蓝牙未连接。" }
+                    check(socket != null || ble != null) { "蓝牙未连接。" }
                     val bytes = synchronized(guard) { buffer.toByteArray().also { buffer.reset() } }
                     result.success(bytes)
                 }
@@ -64,6 +65,16 @@ class BluetoothConnection(private val context: Context) {
                         "请先在系统蓝牙设置中配对 HC-06，再选择该设备。"
                     }
                     close()
+                    val device = bluetooth.bondedDevices.first { it.address == address }
+                    if (BleSerial07.matches(device)) {
+                        val link = BleSerial07(::receiveBle, ::bleDisconnected)
+                        ble = link
+                        bounded(result, 10000L) {
+                            link.open(context, device)
+                            check(ble === link) { "连接已取消。" }
+                        }
+                        return
+                    }
                     val next = bluetooth.getRemoteDevice(address).createRfcommSocketToServiceRecord(
                         UUID.fromString("00001101-0000-1000-8000-00805F9B34FB"))
                     socket = next
@@ -76,6 +87,13 @@ class BluetoothConnection(private val context: Context) {
                 "write" -> {
                     failure?.let { result.error(failureCode, it, null); return }
                     val bytes = call.arguments as ByteArray
+                    ble?.let { link ->
+                        bounded(result, 3000L) {
+                            check(ble === link) { "蓝牙连接已变化。" }
+                            link.write(bytes)
+                        }
+                        return
+                    }
                     val current = socket ?: error("蓝牙未连接。")
                     bounded(result, 3000L) {
                         failure?.let {
@@ -144,7 +162,24 @@ class BluetoothConnection(private val context: Context) {
         }
     }
 
+    private fun receiveBle(source: BleSerial07, bytes: ByteArray): Boolean = synchronized(guard) {
+        if (source !== ble || buffer.size() + bytes.size > 65536) return@synchronized false
+        buffer.write(bytes, 0, bytes.size)
+        true
+    }
+
+    private fun bleDisconnected(source: BleSerial07) = synchronized(guard) {
+        if (source === ble) {
+            failureCode = "bluetooth_disconnected"
+            failure = "蓝牙连接已中断，请停止投料并核对现场。"
+            ble = null
+        }
+    }
+
     fun close() {
+        val link = ble
+        ble = null
+        link?.close()
         val current = socket
         socket = null
         try { current?.close() } catch (_: Exception) {}

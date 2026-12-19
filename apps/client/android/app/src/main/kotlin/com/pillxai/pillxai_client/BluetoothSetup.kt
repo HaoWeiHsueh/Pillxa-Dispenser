@@ -61,11 +61,11 @@ class BluetoothSetup(private val context: Context) {
     fun discover(result: MethodChannel.Result) = begin(result) { bluetooth ->
         val found = linkedMapOf<String, Map<String, Any>>()
         fun add(device: BluetoothDevice) {
-            val name = device.name ?: return
+            val name = device.name?.trim() ?: return
             // Only names used by the confirmed dispensers; generic HC-06 modules
             // are not sufficient evidence that an unrelated device is a dispenser.
             if (!name.startsWith("PillDispenser", ignoreCase = true) &&
-                !name.startsWith("dispenser", ignoreCase = true)) return
+                !name.startsWith("dispenser", ignoreCase = true) && !BleSerial07.matches(device)) return
             found[device.address] = mapOf("address" to device.address, "name" to name,
                 "paired" to (device.bondState == BluetoothDevice.BOND_BONDED))
         }
