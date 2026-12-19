@@ -194,36 +194,42 @@ void main() {
     expect(reports(), isEmpty);
   });
 
-  test('standalone button report is visible but never releases anything', () async {
-    await prepare();
-    await rx('unstalled:1\nunstalled:2:9\nunstall\nunstalled:3x\n');
-    expect(reports(), isEmpty);
-    await rx('unstalled:3\r\n' * 6);
-    expect(reports().single['standalone'], true);
-    expect(reports().single['cleared'], isNot(true));
-    expect(engine.state.stalledMotors, isEmpty);
-    await engine.confirmStallNotice(reports().single['id'], release: false);
-    expect(reports(), isEmpty);
-  });
+  test(
+    'standalone button report is visible but never releases anything',
+    () async {
+      await prepare();
+      await rx('unstalled:1\nunstalled:2:9\nunstall\nunstalled:3x\n');
+      expect(reports(), isEmpty);
+      await rx('unstalled:3\r\n' * 6);
+      expect(reports().single['standalone'], true);
+      expect(reports().single['cleared'], isNot(true));
+      expect(engine.state.stalledMotors, isEmpty);
+      await engine.confirmStallNotice(reports().single['id'], release: false);
+      expect(reports(), isEmpty);
+    },
+  );
 
-  test('a later button press after a partial burst reopens the notice', () async {
-    final db = ExecutionJournal(':memory:');
-    addTearDown(db.close);
-    var time = DateTime.utc(2026);
-    engine = ExecutionEngine(db, now: () => time);
-    wire = _Wire();
-    await engine.connect(wire);
-    await rx('stalled:2\nunstalled:2\n');
-    final id = engine.stallNotices.single['id'];
-    await engine.confirmStallNotice(id, release: false);
-    time = time.add(const Duration(milliseconds: 200));
-    await rx('unstalled:2\n');
-    expect(engine.stallNotices.single['seen'], true);
-    time = time.add(const Duration(milliseconds: 700));
-    await rx('unstalled:2\n');
-    expect(engine.stallNotices.single['seen'], false);
-    expect(wire.writes, 0);
-  });
+  test(
+    'a later button press after a partial burst reopens the notice',
+    () async {
+      final db = ExecutionJournal(':memory:');
+      addTearDown(db.close);
+      var time = DateTime.utc(2026);
+      engine = ExecutionEngine(db, now: () => time);
+      wire = _Wire();
+      await engine.connect(wire);
+      await rx('stalled:2\nunstalled:2\n');
+      final id = engine.stallNotices.single['id'];
+      await engine.confirmStallNotice(id, release: false);
+      time = time.add(const Duration(milliseconds: 200));
+      await rx('unstalled:2\n');
+      expect(engine.stallNotices.single['seen'], true);
+      time = time.add(const Duration(milliseconds: 700));
+      await rx('unstalled:2\n');
+      expect(engine.stallNotices.single['seen'], false);
+      expect(wire.writes, 0);
+    },
+  );
 
   test('repeat alarms reopen, legacy clear remains advisory', () async {
     await prepare();
@@ -339,8 +345,11 @@ void main() {
               body: TextButton(
                 onPressed: () => showDialog<void>(
                   context: context,
-                  builder: (_) =>
-                      MotorStallDialog(terminal: controller, notice: original),
+                  builder: (_) => MotorStallDialog(
+                    terminal: controller,
+                    notice: original,
+                    handsFree: false,
+                  ),
                 ),
                 child: const Text('show'),
               ),
@@ -392,6 +401,7 @@ void main() {
                   barrierDismissible: false,
                   builder: (_) => MotorStallDialog(
                     terminal: controller,
+                    handsFree: false,
                     notice: engine.stallNotices.isNotEmpty
                         ? engine.stallNotices.single
                         : reports().single,
@@ -423,4 +433,66 @@ void main() {
       expect(reports(), isEmpty);
     },
   );
+  for (final numbered in [false, true]) {
+    testWidgets(
+      'Test waits for hardware, then auto-hides the report (numbered=$numbered)',
+      (t) async {
+        await prepare();
+        final controller = _PanelController(session);
+        addTearDown(controller.backend.dispose);
+        addTearDown(controller.dispose);
+        await rx(numbered ? 'stalled:3:18\n' : 'stalled:3\r\n');
+        controller.refresh(engine);
+        final original = engine.stallNotices.single;
+        await t.pumpWidget(
+          MaterialApp(
+            home: Builder(
+              builder: (context) => Scaffold(
+                body: TextButton(
+                  onPressed: () => showDialog<void>(
+                    context: context,
+                    barrierDismissible: false,
+                    builder: (_) => MotorStallDialog(
+                      terminal: controller,
+                      notice: original,
+                      handsFree: true,
+                    ),
+                  ),
+                  child: const Text('show'),
+                ),
+              ),
+            ),
+          ),
+        );
+        await t.tap(find.text('show'));
+        await t.pumpAndSettle();
+        await t.pump(const Duration(seconds: 6));
+        expect(find.text('3 号电机堵转'), findsOneWidget);
+        expect(find.textContaining('按下设备上的实体解除按钮'), findsOneWidget);
+        expect(find.byType(FilledButton), findsNothing);
+        await t.tapAt(const Offset(4, 4));
+        await t.pump();
+        expect(find.byType(AlertDialog), findsOneWidget);
+        await rx(numbered ? 'stall_cleared:3:18\n' : 'unstalled:3\r\n' * 6);
+        controller.refresh(engine);
+        await t.pump();
+        expect(
+          find.text(numbered ? '3 号电机堵转已解除' : '3 号电机状态核对'),
+          findsOneWidget,
+        );
+        expect(find.byType(FilledButton), findsNothing);
+        await t.pump(const Duration(milliseconds: 2900));
+        expect(find.byType(AlertDialog), findsOneWidget);
+        await t.pump(const Duration(milliseconds: 200));
+        await t.pumpAndSettle();
+        expect(find.byType(AlertDialog), findsNothing);
+        expect(engine.state.stalledMotors, numbered ? isEmpty : equals([3]));
+        if (!numbered) {
+          expect(engine.stallNotices.single['seen'], true);
+          await rx('stalled:3\n');
+          expect(engine.stallNotices.single['seen'], false);
+        }
+      },
+    );
+  }
 }

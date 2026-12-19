@@ -1,15 +1,24 @@
+import 'package:flutter/foundation.dart';
+
 import '../widgets/dialog_confirmation.dart';
+import 'stall_status_panel.dart';
 
 import 'package:flutter/material.dart';
 
 import '../data/terminal_controller.dart';
+
+// Only Android Test builds use the physical-button-only flow.
+bool get testStallUi =>
+    !kReleaseMode && !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
 class MotorStallDialog extends StatefulWidget {
   const MotorStallDialog({
     super.key,
     required this.terminal,
     required this.notice,
+    this.handsFree,
   });
+  final bool? handsFree;
   final TerminalController terminal;
   final Map<String, dynamic> notice;
   @override
@@ -49,6 +58,30 @@ class _MotorStallDialogState extends State<MotorStallDialog> {
         .firstOrNull;
   }
 
+  Future<void> _finishFeedback(String id) async {
+    final terminal = widget.terminal;
+    while (mounted && !closing && terminal.busy) {
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+    }
+    if (!mounted || closing) return;
+    final visible = _current();
+    if (visible == null ||
+        visible['id'] != id ||
+        visible['awaiting_sync'] == true ||
+        (visible['cleared'] != true && visible['unverified'] != true)) {
+      return;
+    }
+    await terminal.action('confirm_stall_notice', {'id': id, 'release': false});
+    if (!mounted || closing) return;
+    final current = _current();
+    if (current != null && current['id'] != id) return;
+    if (terminal.error != null && current != null) {
+      setState(() => error = terminal.error);
+      return;
+    }
+    _closeOnce();
+  }
+
   Widget _photo(Object? motor) {
     Widget image(String path, Widget fallback) => Image.asset(
       path,
@@ -80,6 +113,16 @@ class _MotorStallDialogState extends State<MotorStallDialog> {
       final cleared = notice['cleared'] == true;
       final waiting = notice['awaiting_sync'] == true;
       final unverified = !waiting && notice['unverified'] == true;
+      if ((widget.handsFree ?? testStallUi) && !waiting && error == null) {
+        return StallStatusPanel(
+          notice: notice,
+          others: [
+            for (final other in terminal.view['stall_notices'] as List? ?? [])
+              if (other['motor'] != motor) other as Map,
+          ],
+          onRead: _finishFeedback,
+        );
+      }
       final title = cleared
           ? '$motor 号电机堵转已解除'
           : waiting || unverified

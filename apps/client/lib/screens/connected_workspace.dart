@@ -728,6 +728,25 @@ class _ConnectedWorkspaceState extends State<ConnectedWorkspace>
                 ],
               ],
             ),
+          if (testStallUi)
+            ListenableBuilder(
+              listenable: terminal!,
+              builder: (context, _) {
+                final pending = [
+                  for (final n in terminal!.view['stall_notices'] as List? ?? [])
+                    if (n['unverified'] == true || n['awaiting_sync'] == true)
+                      n['motor'],
+                ];
+                if (pending.isEmpty) return const SizedBox.shrink();
+                return Container(
+                  width: double.infinity,
+                  color: const Color(0xfffff2d6),
+                  padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 10),
+                  child: Text("${pending.join('、')} 号电机状态待核对，堵转保护仍有效。请停止投料并核对设备。",
+                    style: const TextStyle(color: Color(0xff794500))),
+                );
+              },
+            ),
           Expanded(
             child: IndexedStack(
               index: page,
