@@ -1,0 +1,162 @@
+[
+  {
+    "code": "UNAWAITED_RETURN_IN_TRY_BLOCK",
+    "message": "Returning a 'Future' without 'await' inside a try block.",
+    "source": "return Response.fromStream(response);",
+    "files": [
+      "packages/api_client/lib/api_client.dart",
+      "packages/api_client/lib/api_client.dart",
+      "packages/api_client/lib/api_client.dart"
+    ]
+  },
+  {
+    "code": "DEPRECATED_MEMBER_USE",
+    "message": "'package:flutter/material.dart' is deprecated and shouldn't be used. Use package:material_ui/material_ui.dart instead. This feature was deprecated after v3.47.0-0.0.pre.",
+    "source": "import 'package:flutter/material.dart';",
+    "files": [
+      "apps/client/lib/data/medicine_image.dart",
+      "apps/client/lib/data/resident_labels.dart",
+      "apps/client/lib/main.dart",
+      "apps/client/lib/screens/collection_reminder_dialog.dart",
+      "apps/client/lib/screens/connected_workspace.dart",
+      "apps/client/lib/screens/count_review_dialog.dart",
+      "apps/client/lib/screens/device_disconnected_dialog.dart",
+      "apps/client/lib/screens/devices_page.dart",
+      "apps/client/lib/screens/dispensing_page.dart",
+      "apps/client/lib/screens/history_page.dart",
+      "apps/client/lib/screens/login_page.dart",
+      "apps/client/lib/screens/motor_stall_dialog.dart",
+      "apps/client/lib/screens/pillbox_layout_dialog.dart",
+      "apps/client/lib/screens/plan_preview_page.dart",
+      "apps/client/lib/screens/preparation_page.dart",
+      "apps/client/lib/screens/prepare_execution_dialog.dart",
+      "apps/client/lib/screens/prescriptions_page.dart",
+      "apps/client/lib/screens/resident_label_dialog.dart",
+      "apps/client/lib/screens/resident_rfid_dialog.dart",
+      "apps/client/lib/screens/results_page.dart",
+      "apps/client/lib/screens/scan_resident_dialog.dart",
+      "apps/client/lib/screens/server_address_dialog.dart",
+      "apps/client/lib/screens/settings_page.dart",
+      "apps/client/lib/screens/skip_medicine_dialog.dart",
+      "apps/client/lib/screens/task_history_dialog.dart",
+      "apps/client/lib/screens/terminal_device_dialog.dart",
+      "apps/client/lib/screens/terminal_execution_panel.dart",
+      "apps/client/lib/theme/app_page.dart",
+      "apps/client/lib/theme/app_theme.dart",
+      "apps/client/lib/widgets/app_menu.dart",
+      "apps/client/lib/widgets/app_update_dialog.dart",
+      "apps/client/lib/widgets/collection_banner.dart",
+      "apps/client/lib/widgets/device_connection_button.dart",
+      "apps/client/lib/widgets/device_panel.dart",
+      "apps/client/lib/widgets/dialog_confirmation.dart",
+      "apps/client/lib/widgets/dispenser_icon.dart",
+      "apps/client/lib/widgets/dispensing_medicine_cards.dart",
+      "apps/client/lib/widgets/execution_medicine_card.dart",
+      "apps/client/lib/widgets/medicine_card_deck.dart",
+      "apps/client/lib/widgets/medicine_pattern.dart",
+      "apps/client/lib/widgets/opening_adjustment.dart",
+      "apps/client/lib/widgets/opening_slider.dart",
+      "apps/client/lib/widgets/preparation_confirmation.dart",
+      "apps/client/lib/widgets/preparation_list.dart",
+      "apps/client/lib/widgets/prescription_forms.dart",
+      "apps/client/lib/widgets/profile_avatar.dart",
+      "apps/client/lib/widgets/result_details.dart",
+      "apps/client/lib/widgets/server_plan_pattern.dart",
+      "apps/client/lib/widgets/turntable_cleaning_button.dart",
+      "apps/client/lib/widgets/workspace_header.dart",
+      "apps/client/lib/widgets/workspace_layout.dart",
+      "apps/client/lib/widgets/workspace_sidebar.dart"
+    ]
+  },
+  {
+    "code": "CURLY_BRACES_IN_FLOW_CONTROL_STRUCTURES",
+    "message": "Statements in an if should be enclosed in a block.",
+    "source": "return medicineFromApi(row);",
+    "files": [
+      "apps/client/lib/data/prescription_repository.dart"
+    ]
+  },
+  {
+    "code": "DEPRECATED_MEMBER_USE",
+    "message": "'GlobalMaterialLocalizations' is deprecated and shouldn't be used. Use GlobalMaterialLocalizations from package:material_ui/material_ui.dart instead. This feature was deprecated after v3.47.0-0.0.pre.",
+    "source": "localizationsDelegates: GlobalMaterialLocalizations.delegates,",
+    "files": [
+      "apps/client/lib/main.dart"
+    ]
+  },
+  {
+    "code": "CURLY_BRACES_IN_FLOW_CONTROL_STRUCTURES",
+    "message": "Statements in an if should be enclosed in a block.",
+    "source": "throw const SaveFailure('原会话尚未关闭，请重试。');",
+    "files": [
+      "apps/client/lib/screens/connected_workspace.dart"
+    ]
+  },
+  {
+    "code": "CURLY_BRACES_IN_FLOW_CONTROL_STRUCTURES",
+    "message": "Statements in an if should be enclosed in a block.",
+    "source": "return LoginPage(",
+    "files": [
+      "apps/client/lib/screens/connected_workspace.dart"
+    ]
+  },
+  {
+    "code": "CURLY_BRACES_IN_FLOW_CONTROL_STRUCTURES",
+    "message": "Statements in an if should be enclosed in a block.",
+    "source": "setState(() {",
+    "files": [
+      "apps/client/lib/screens/server_address_dialog.dart"
+    ]
+  },
+  {
+    "code": "UNNECESSARY_CONST",
+    "message": "Unnecessary 'const' keyword.",
+    "source": "color: const Color(0xff777777),",
+    "files": [
+      "apps/client/lib/widgets/workspace_sidebar.dart"
+    ]
+  },
+  {
+    "code": "CURLY_BRACES_IN_FLOW_CONTROL_STRUCTURES",
+    "message": "Statements in an if should be enclosed in a block.",
+    "source": "state.removedUid = state.uid;",
+    "files": [
+      "packages/device_runtime/lib/src/execution_engine.dart"
+    ]
+  },
+  {
+    "code": "CURLY_BRACES_IN_FLOW_CONTROL_STRUCTURES",
+    "message": "Statements in an if should be enclosed in a block.",
+    "source": "state.removedBarcode = state.barcode;",
+    "files": [
+      "packages/device_runtime/lib/src/execution_engine.dart"
+    ]
+  },
+  {
+    "code": "CURLY_BRACES_IN_FLOW_CONTROL_STRUCTURES",
+    "message": "Statements in an if should be enclosed in a block.",
+    "source": "return false;",
+    "files": [
+      "packages/device_runtime/lib/src/execution_engine.dart"
+    ]
+  },
+  {
+    "code": "CURLY_BRACES_IN_FLOW_CONTROL_STRUCTURES",
+    "message": "Statements in an if should be enclosed in a block.",
+    "source": "continue;",
+    "files": [
+      "packages/device_runtime/lib/src/windows_serial_transport.dart",
+      "packages/device_runtime/lib/src/windows_serial_transport.dart",
+      "packages/device_runtime/lib/src/windows_serial_transport.dart",
+      "packages/device_runtime/lib/src/windows_serial_transport.dart"
+    ]
+  },
+  {
+    "code": "USE_NULL_AWARE_ELEMENTS",
+    "message": "Use the null-aware marker '?' rather than a null check via an 'if'.",
+    "source": "if (name != null) 'name': name,",
+    "files": [
+      "packages/device_runtime/lib/src/windows_serial_transport.dart"
+    ]
+  }
+]

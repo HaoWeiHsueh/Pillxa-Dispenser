@@ -1,0 +1,5 @@
+@echo off
+setlocal
+if not defined PILLXA_WINDOWS_DATA set "PILLXA_WINDOWS_DATA=%LOCALAPPDATA%\@PRODUCT_FOLDER@\Workspace"
+if not exist "%PILLXA_WINDOWS_DATA%\" mkdir "%PILLXA_WINDOWS_DATA%" || exit /b 1
+start "" /d "%PILLXA_WINDOWS_DATA%" "%~dp0pillxai_client.exe"
