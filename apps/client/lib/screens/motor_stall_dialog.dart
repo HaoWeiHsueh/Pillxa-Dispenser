@@ -31,24 +31,64 @@ class _MotorStallDialogState extends State<MotorStallDialog> {
     WidgetsBinding.instance.ensureVisualUpdate();
   }
 
+  // Follow only this alarm. A newer fault on the same motor gets its own dialog.
+  Map? _current() {
+    final view = widget.terminal.view;
+    final id = widget.notice['id'];
+    return [
+          ...?view['stall_notices'] as List?,
+          ...?view['stall_reports'] as List?,
+        ]
+        .cast<Map>()
+        .where(
+          (item) =>
+              item['id'] == id ||
+              ((item['alarm_id'] == id || item['prior_id'] == id) &&
+                  item['motor'] == widget.notice['motor']),
+        )
+        .firstOrNull;
+  }
+
+  Widget _photo(Object? motor) {
+    Widget image(String path, Widget fallback) => Image.asset(
+      path,
+      width: 400,
+      height: 200,
+      fit: BoxFit.contain,
+      semanticLabel: '$motor 号电机的实体解除按钮位置',
+      errorBuilder: (_, error, stack) => fallback,
+    );
+    const missing = Text('暂无按钮位置照片，请联系现场负责人确认按钮位置。');
+    if (motor != 2 && motor != 3) return missing;
+    return image(
+      'assets/icons/stall_button_$motor.jpg',
+      image('assets/icons/stall_button.jpg', missing),
+    );
+  }
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: widget.terminal,
     builder: (context, _) {
       final terminal = widget.terminal;
-      final motor = widget.notice['motor'];
-      final cleared = widget.notice['cleared'] == true;
-      final source = cleared ? 'stall_reports' : 'stall_notices';
-      if (!(terminal.view[source] as List? ?? []).any(
-        (n) => n['id'] == widget.notice['id'],
-      )) {
+      final notice = _current();
+      if (notice == null) {
         _closeOnce();
         return const SizedBox.shrink();
       }
+      final motor = notice['motor'];
+      final cleared = notice['cleared'] == true;
+      final waiting = notice['awaiting_sync'] == true;
+      final unverified = !waiting && notice['unverified'] == true;
+      final title = cleared
+          ? '$motor 号电机堵转已解除'
+          : waiting || unverified
+          ? '$motor 号电机状态待核对'
+          : '$motor 号电机堵转';
       return PopScope(
         canPop: false,
         child: AlertDialog(
-          title: Text(cleared ? '$motor 号电机堵转已解除' : '$motor 号电机堵转'),
+          title: Text(title),
           scrollable: true,
           content: Column(
             mainAxisSize: MainAxisSize.min,
@@ -56,24 +96,25 @@ class _MotorStallDialogState extends State<MotorStallDialog> {
             children: [
               if (cleared) ...[
                 const Text('已收到设备的解除报告。请核对现场，平板不会自动继续摆药。'),
-                for (final other
-                    in terminal.view['stall_notices'] as List? ?? [])
-                  Text("${other['motor']} 号电机仍有堵转，请继续处理。"),
+              ] else if (waiting) ...[
+                Text(
+                  terminal.connected ? '等待设备重新上报堵转状态。' : '设备连接已断开，无法确认堵转是否解除。',
+                ),
+                const Text('请停止投料，核对现场后再操作。'),
+              ] else if (unverified) ...[
+                const Text('已收到解除报告，但没有故障编号，无法确认是否对应本次堵转。'),
+                const Text('请停止投料并核对设备。平板仍保留堵转保护。'),
               ] else ...[
                 const Text('请停止投料。请使用设备上的实体按钮解除堵转。'),
                 const SizedBox(height: 16),
-                Image.asset(
-                  'assets/icons/stall_button.jpg',
-                  width: 400,
-                  height: 200,
-                  fit: BoxFit.contain,
-                  semanticLabel: '设备上的堵转解除按钮位置',
-                  errorBuilder: (_, error, stack) =>
-                      const Text('暂无按钮位置照片，请联系现场负责人确认按钮位置。'),
-                ),
+                _photo(motor),
                 const SizedBox(height: 16),
+                const Text('等待设备上报解除状态…'),
                 const Text('收起提示不会解除堵转。'),
               ],
+              for (final other in terminal.view['stall_notices'] as List? ?? [])
+                if (other['motor'] != motor)
+                  Text("${other['motor']} 号电机也有未核对的堵转提示。"),
               if (error != null) Text(error!),
             ],
           ),
@@ -84,10 +125,17 @@ class _MotorStallDialogState extends State<MotorStallDialog> {
                   : () async {
                       setState(() => dismissing = true);
                       await terminal.action('confirm_stall_notice', {
-                        'id': widget.notice['id'],
+                        'id': notice['id'],
                         'release': false,
                       });
                       if (!context.mounted || closing) return;
+                      if (_current()?['id'] != notice['id']) {
+                        setState(() {
+                          dismissing = false;
+                          error = null;
+                        });
+                        return;
+                      }
                       if (terminal.error != null) {
                         setState(() {
                           dismissing = false;
@@ -97,7 +145,7 @@ class _MotorStallDialogState extends State<MotorStallDialog> {
                       }
                       _closeOnce();
                     },
-              child: Text(cleared ? '知道了' : '收起提示'),
+              child: Text(cleared || unverified ? '知道了' : '收起提示'),
             ).asDialogConfirmation(),
           ],
         ),

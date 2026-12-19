@@ -106,10 +106,43 @@ class ExecutionEngine {
   final _stallReports = <Map<String, dynamic>>[];
   bool _pausedBeforeStall = false;
   String? _finishDuringCleaning;
-  List<Map<String, dynamic>> get stallNotices => [
+  List<Map<String, dynamic>> get _allStalls => [
     for (final value in journal.setting('stall_notices') as List? ?? [])
       Map<String, dynamic>.from(value as Map),
   ];
+  bool _sameDevice(Map<String, dynamic> notice) =>
+      notice['source'] == null ||
+      notice['source'] == _stallKey(notice['motor'] as int);
+
+  List<Map<String, dynamic>> get stallNotices =>
+      _allStalls.where(_sameDevice).toList();
+
+  void _storeStalls(List<Map<String, dynamic>> current) {
+    journal.setSetting('stall_notices', [
+      for (final item in _allStalls)
+        if (!_sameDevice(item)) item,
+      for (final item in current)
+        {...item, 'source': _stallKey(item['motor'] as int)},
+    ]);
+  }
+
+  void _restoreStallLocks() {
+    state.stalledMotors = [
+      for (final item in stallNotices) item['motor'] as int,
+    ];
+  }
+
+  void _invalidateStallLink() {
+    _liveStalls.clear();
+    _stallReports.clear();
+    if (stallNotices.isNotEmpty) {
+      _storeStalls([
+        for (final item in stallNotices)
+          {...item, 'seen': false, 'unverified': false},
+      ]);
+    }
+  }
+
   bool _polling = false;
   bool storageFailed = false;
 
@@ -210,7 +243,14 @@ class ExecutionEngine {
     'configuration': journal.setting('connection'),
     'claim_intent': journal.setting('claim_intent'),
     'disconnect_notice': journal.setting('disconnect_notice'),
-    'stall_notices': stallNotices,
+    'stall_notices': [
+      for (final notice in stallNotices)
+        {
+          ...notice,
+          'awaiting_sync':
+              !state.connected || !_liveStalls.containsKey(notice['motor']),
+        },
+    ],
     'stall_reports': _stallReports.map((n) => Map.of(n)).toList(),
     'learning_results':
         task?.learningResults.map((r) => r.toJson()).toList() ??
@@ -276,9 +316,8 @@ class ExecutionEngine {
     }
     state.connected = true;
     _disconnectHandled = false;
-    journal.setSetting('stall_notices', [
-      for (final notice in stallNotices) {...notice, 'seen': false},
-    ]);
+    _invalidateStallLink();
+    if (!active) _restoreStallLocks();
     observedUid = null;
     observedAt = null;
     state.uid = null;
@@ -297,6 +336,7 @@ class ExecutionEngine {
       // A buffered alarm is actionable. Buffered releases are never trusted.
       if (event.kind == DeviceEventKind.stalled) {
         _reportStall(event.count!, event.stallId);
+        _liveStalls.remove(event.count);
       }
       if (event.kind == DeviceEventKind.initialized && active) {
         state.resetObserved = true;
@@ -307,8 +347,7 @@ class ExecutionEngine {
 
   Future<void> disconnect() async {
     await transport?.close();
-    _liveStalls.clear();
-    _stallReports.clear();
+    _invalidateStallLink();
     state.connected = false;
     _clearRecognition();
     observedUid = null;
@@ -724,7 +763,7 @@ class ExecutionEngine {
 
   void _clearReleasedMotor(int motor) {
     state.stalledMotors.remove(motor);
-    journal.setSetting('stall_notices', [
+    _storeStalls([
       for (final item in stallNotices)
         if (item['motor'] != motor) item,
     ]);
@@ -740,7 +779,7 @@ class ExecutionEngine {
         .where((notice) => notice['id'] == id)
         .firstOrNull;
     if (notice == null) throw StateError('堵转状态已变化，请重新核对。');
-    journal.setSetting('stall_notices', [
+    _storeStalls([
       for (final current in stallNotices)
         if (current['id'] == id) {...current, 'seen': true} else current,
     ]);
@@ -756,6 +795,10 @@ class ExecutionEngine {
     final notices = stallNotices;
     final previous = notices.where((n) => n['motor'] == motor).firstOrNull;
     final key = _stallKey(motor);
+    if (incident == null && previous?['incident'] != null) {
+      // A mixed firmware stream must not downgrade a numbered fault.
+      return false;
+    }
     if (incident != null) {
       final cleared = journal.setting(key) as int? ?? 0;
       if (incident <= cleared) return false;
@@ -763,7 +806,7 @@ class ExecutionEngine {
           ? (previous?['incident'] as int?)
           : null;
       if (pending != null && incident < pending) return false;
-      if (pending == incident) {
+      if (pending == incident && previous?['unverified'] != true) {
         _liveStalls[motor] = incident;
         if (!state.stalledMotors.contains(motor)) {
           state.stalledMotors.add(motor);
@@ -772,42 +815,58 @@ class ExecutionEngine {
       }
     }
     _stallReports.removeWhere((n) => n['motor'] == motor);
-    _liveStalls.remove(motor);
-    final renew =
-        previous == null ||
-        previous['seen'] == true ||
-        previous['incident'] != incident ||
-        previous['source'] != key;
-    journal.setSetting('stall_notices', [
+    // Zero denotes an unnumbered live alarm. It can never authorize a clear.
+    _liveStalls[motor] = incident ?? 0;
+    if (previous != null &&
+        previous['unverified'] != true &&
+        previous['incident'] == incident &&
+        previous['source'] == key) {
+      return false;
+    }
+    _storeStalls([
       for (final notice in notices)
         if (notice['motor'] != motor) notice,
-      if (!renew)
-        previous
-      else
-        {
-          'id': newExecutionId(),
-          'motor': motor,
-          'source': key,
-          if (incident != null) 'incident': incident,
-          'seen': false,
-          'owner_id': task?.ownerId,
-          'task_id': task?.id,
-        },
+      {
+        'id': newExecutionId(),
+        'motor': motor,
+        'source': key,
+        if (incident != null) 'incident': incident,
+        'seen': false,
+        'owner_id': task?.ownerId,
+        'task_id': task?.id,
+      },
     ]);
-    if (incident != null) {
-      _liveStalls[motor] = incident;
-    }
     if (!state.stalledMotors.contains(motor)) state.stalledMotors.add(motor);
     return true;
   }
 
   void _hardwareClear(DeviceEvent event) {
     final motor = event.count!;
-    if (event.stallId == null || _liveStalls[motor] != event.stallId) return;
+    if (!_liveStalls.containsKey(motor) ||
+        (event.stallId != null && _liveStalls[motor] != event.stallId))
+      return;
     final notice = stallNotices.where((n) => n['motor'] == motor).firstOrNull;
     if (notice == null ||
-        notice['incident'] != event.stallId ||
+        (event.stallId != null && notice['incident'] != event.stallId) ||
         notice['source'] != _stallKey(motor)) {
+      return;
+    }
+    if (event.stallId == null) {
+      if (notice['unverified'] == true) return;
+      _storeStalls([
+        for (final item in stallNotices)
+          if (item['id'] == notice['id'])
+            {
+              ...item,
+              'id': newExecutionId(),
+              'alarm_id': item['id'],
+              'unverified': true,
+              'seen': false,
+            }
+          else
+            item,
+      ]);
+      _save('feedback', event.toJson());
       return;
     }
     _liveStalls.remove(motor);
@@ -815,6 +874,9 @@ class ExecutionEngine {
     journal.setSetting(_stallKey(motor), event.stallId);
     _stallReports.add({
       ...notice,
+      'alarm_id': notice['alarm_id'] ?? notice['id'],
+      'prior_id': notice['id'],
+      'unverified': false,
       'id': newExecutionId(),
       'cleared': true,
       'seen': false,
@@ -940,9 +1002,7 @@ class ExecutionEngine {
     _pendingBytes = null;
     _nextCommand = null;
     decoder = FeedbackDecoder();
-    _liveStalls.clear();
-    _stallReports.clear();
-    journal.setSetting('stall_notices', null);
+    _invalidateStallLink();
     if (active && state.exitCurrentComplete != null) {
       _fault('退出期间连接中断，机器位置未知，已保存进度供现场核对。');
       await transport?.close();
@@ -950,6 +1010,7 @@ class ExecutionEngine {
       await requestDiscard(disconnected: true);
     } else {
       state = ExecutionState()..message = '摆药机连接已断开，请重启分药机后重新连接。';
+      _restoreStallLocks();
       journal.setSetting('identification', null);
       journal.setSetting('disconnect_notice', {
         'task_id': newExecutionId(),
@@ -962,11 +1023,10 @@ class ExecutionEngine {
   void finishDiscard() {
     if (state.phase != ExecutionPhase.deleting) throw StateError('没有删除意图。');
     journal.discard(task!.id);
-    _liveStalls.clear();
-    _stallReports.clear();
-    journal.setSetting('stall_notices', null);
+    _invalidateStallLink();
     task = null;
     state = ExecutionState();
+    _restoreStallLocks();
     rawLines.clear();
   }
 
@@ -1007,6 +1067,7 @@ class ExecutionEngine {
       task = null;
       state = ExecutionState()
         ..connected = transport != null && state.connected;
+      _restoreStallLocks();
     }
   }
 
@@ -1098,6 +1159,7 @@ class ExecutionEngine {
     } catch (error) {
       if (!storageFailed) {
         state.connected = false;
+        _invalidateStallLink();
         _clearRecognition();
         observedUid = null;
         observedAt = null;
@@ -1117,10 +1179,7 @@ class ExecutionEngine {
     ].contains(state.phase)) {
       return;
     }
-    if (event.kind == DeviceEventKind.initialized) {
-      _liveStalls.clear();
-      _stallReports.clear();
-    }
+    if (event.kind == DeviceEventKind.initialized) _invalidateStallLink();
     if (event.kind == DeviceEventKind.stallCleared) {
       _hardwareClear(event);
       return;

@@ -63,7 +63,14 @@ final class FeedbackDecoder {
 
 DeviceEvent parseFeedback(String raw) {
   final line = raw.trim();
-  // A release must name the exact incident. Never infer one from ACK or DONE.
+  // Legacy releases are advisory only. They cannot identify an incident.
+  if (raw == 'stall_cleared:2' || raw == 'stall_cleared:3') {
+    return DeviceEvent(
+      DeviceEventKind.stallCleared,
+      raw,
+      count: int.parse(raw.substring(raw.length - 1)),
+    );
+  }
   final stall = RegExp(r'^(stalled|stall_cleared):([23]):([1-9][0-9]{0,9})$')
       .firstMatch(raw);
   if (stall != null) {

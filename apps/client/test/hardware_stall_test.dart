@@ -10,6 +10,7 @@ import 'package:pillxai_device_runtime/device_runtime.dart';
 import 'package:pillxai_execution_core/execution_core.dart';
 
 class _Wire implements DeviceTransport {
+  bool lost = false;
   String input = '';
   int writes = 0;
   @override
@@ -23,6 +24,7 @@ class _Wire implements DeviceTransport {
 
   @override
   Future<Uint8List> read() async {
+    if (lost) throw const DeviceDisconnected();
     final b = Uint8List.fromList(input.codeUnits);
     input = '';
     return b;
@@ -39,6 +41,15 @@ class _Host extends Fake implements TerminalHost {
     String command, [
     Map<String, dynamic> data = const {},
   ]) => session.command(command, data);
+}
+
+class _PanelController extends TerminalController {
+  _PanelController(TerminalSession session)
+    : super(BackendConnection(), _Host(session));
+  void refresh(ExecutionEngine engine) {
+    view = engine.view();
+    notifyListeners();
+  }
 }
 
 void main() {
@@ -162,6 +173,146 @@ void main() {
       expect(reports().single['motor'], 3);
     },
   );
+
+  test('legacy clear is advisory, duplicate messages stay dismissed', () async {
+    await prepare();
+    await rx('stall2\n');
+    final alarm = engine.stallNotices.single['id'];
+    await engine.confirmStallNotice(alarm, release: false);
+    await rx('stalled:2\nstall_cleared:3\n');
+    expect(engine.stallNotices.single['seen'], true);
+    expect(engine.stallNotices.single['id'], alarm);
+    await rx('stall_cleared:2\r\n');
+    final advisory = engine.stallNotices.single;
+    expect(advisory['unverified'], true);
+    expect(advisory['seen'], false);
+    expect(advisory['alarm_id'], alarm);
+    expect(engine.state.stalledMotors, [2]);
+    await engine.confirmStallNotice(advisory['id'], release: false);
+    await rx('stall_cleared:2\n');
+    expect(engine.stallNotices.single['seen'], true);
+    await rx('stalled:2\n');
+    expect(engine.stallNotices.single['seen'], false);
+    expect(engine.stallNotices.single['unverified'], isNot(true));
+    expect(reports(), isEmpty);
+  });
+
+  test(
+    'lost Bluetooth preserves the alarm only for the affected dispenser',
+    () async {
+      await prepare();
+      await rx('stalled:3:45\n');
+      wire.lost = true;
+      await engine.tick();
+      expect(engine.state.connected, isFalse);
+      expect(engine.state.stalledMotors, [3]);
+      expect(
+        (engine.view()['stall_notices'] as List).single['awaiting_sync'],
+        true,
+      );
+      wire.lost = false;
+      engine.journal.setSetting('connection', {'device_id': 'other'});
+      await engine.connect(wire);
+      expect(engine.stallNotices, isEmpty);
+      expect(engine.state.stalledMotors, isEmpty);
+      await rx('stall_cleared:3:45\n');
+      expect(reports(), isEmpty);
+      await engine.disconnect();
+      engine.journal.setSetting('connection', null);
+      await engine.connect(wire);
+      expect(engine.state.stalledMotors, [3]);
+      await rx('stall_cleared:3:45\n');
+      expect(reports(), isEmpty);
+      await rx('stalled:3:45\nstall_cleared:3:45\n');
+      expect(reports().single['motor'], 3);
+    },
+  );
+
+  test('buffered alarms require live replay before a release', () async {
+    await prepare();
+    await engine.disconnect();
+    wire.input = 'stalled:2:19\n';
+    await engine.connect(wire);
+    await rx('stall_cleared:2:19\n');
+    expect(engine.state.stalledMotors, [2]);
+    await rx('stalled:2:19\nstall_cleared:2:19\n');
+    expect(engine.state.stalledMotors, isEmpty);
+  });
+
+  test('a short message cannot downgrade a numbered incident', () async {
+    await prepare();
+    await rx('stalled:2:16\nstalled:2\nstall_cleared:2\n');
+    expect(engine.stallNotices.single['incident'], 16);
+    expect(engine.stallNotices.single['unverified'], true);
+    expect(engine.state.stalledMotors, [2]);
+    await rx('stall_cleared:2:15\n');
+    expect(reports(), isEmpty);
+    await rx('stall_cleared:2:16\n');
+    expect(reports().single['cleared'], true);
+    expect(reports().single['unverified'], false);
+    expect(engine.state.stalledMotors, isEmpty);
+  });
+
+  test('a new engine restores pending faults but not a stale clear', () async {
+    await prepare();
+    await rx('stalled:2:73\n');
+    await engine.disconnect();
+    engine = ExecutionEngine(engine.journal);
+    expect(engine.state.stalledMotors, [2]);
+    await engine.connect(wire);
+    await rx('stall_cleared:2:73\n');
+    expect(engine.stallNotices.single['incident'], 73);
+    await rx('stalled:2:73\nstall_cleared:2:73\n');
+    expect(reports().single['motor'], 2);
+  });
+
+  for (final numbered in [true, false]) {
+    testWidgets('dialog updates in place for numbered=$numbered', (t) async {
+      await prepare();
+      t.view.physicalSize = const Size(2200, 1440);
+      t.view.devicePixelRatio = 1.875;
+      addTearDown(t.view.reset);
+      final controller = _PanelController(session);
+      addTearDown(controller.backend.dispose);
+      addTearDown(controller.dispose);
+      final suffix = numbered ? ':14' : '';
+      await rx('stalled:2$suffix\nstalled:3:25\n');
+      controller.refresh(engine);
+      final original = engine.stallNotices.first;
+      await t.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: TextButton(
+                onPressed: () => showDialog<void>(
+                  context: context,
+                  builder: (_) =>
+                      MotorStallDialog(terminal: controller, notice: original),
+                ),
+                child: const Text('show'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await t.tap(find.text('show'));
+      await t.pumpAndSettle();
+      final dialog = t.state(find.byType(MotorStallDialog));
+      expect(find.text('2 号电机堵转'), findsOneWidget);
+      expect(find.textContaining('等待设备上报'), findsOneWidget);
+      expect(find.textContaining('3 号电机也有'), findsOneWidget);
+      await rx('stall_cleared:2$suffix\n');
+      controller.refresh(engine);
+      await t.pumpAndSettle();
+      expect(t.state(find.byType(MotorStallDialog)), same(dialog));
+      expect(find.text(numbered ? '2 号电机堵转已解除' : '2 号电机状态待核对'), findsOneWidget);
+      await t.tap(find.text('知道了'));
+      await t.pumpAndSettle();
+      expect(find.byType(MotorStallDialog), findsNothing);
+      expect(reports(), isEmpty);
+      expect(engine.state.stalledMotors, numbered ? [3] : [2, 3]);
+    });
+  }
 
   testWidgets(
     'tablet shows hardware guidance, then an independent cleared notice',
