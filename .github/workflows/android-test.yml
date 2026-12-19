@@ -1,0 +1,49 @@
+name: Pillxa Test Android
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**/*.md']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.1'
+          channel: stable
+      - name: Install Android platform and native tools
+        run: sdkmanager "platforms;android-37.0" "ndk;28.2.13676358" "build-tools;36.0.0"
+      - name: Build isolated ARM64 test package
+        working-directory: apps/client
+        run: |
+          flutter pub get --enforce-lockfile
+          flutter build apk --debug --no-pub --target-platform android-arm64 --build-name=0.11.0 --build-number=$((18 + GITHUB_RUN_NUMBER))
+          apk=build/app/outputs/flutter-apk/app-debug.apk
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          "$tools/aapt" dump badging "$apk" > badging.txt
+          grep -F "package: name='com.pillxai.pillxai_client.test'" badging.txt
+          grep -F "application-label:'Pillxa Test'" badging.txt
+          "$tools/apksigner" verify --print-certs "$apk" > signature.txt
+          mkdir dist
+          cp "$apk" "dist/Pillxa-Test-0.11.0-$GITHUB_RUN_NUMBER-${GITHUB_SHA:0:7}.apk"
+          cp signature.txt badging.txt dist/
+          cd dist
+          echo "$GITHUB_SHA" > commit.txt
+          sha256sum *.apk > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Pillxa-Test-${{ github.run_number }}-${{ github.sha }}
+          path: apps/client/dist/
+          if-no-files-found: error
+          retention-days: 30
