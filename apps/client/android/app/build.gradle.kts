@@ -80,8 +80,8 @@ android {
     buildTypes {
         configureEach {
             if (name == "debug" || name == "profile") {
-                applicationIdSuffix = ".development"
-                manifestPlaceholders["pillxaiLabel"] = "Pillxa 开发"
+                applicationIdSuffix = ".test"
+                manifestPlaceholders["pillxaiLabel"] = "Pillxa Test"
             }
         }
         release {

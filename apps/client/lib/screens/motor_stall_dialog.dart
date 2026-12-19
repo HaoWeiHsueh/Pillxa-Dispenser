@@ -17,7 +17,7 @@ class MotorStallDialog extends StatefulWidget {
 }
 
 class _MotorStallDialogState extends State<MotorStallDialog> {
-  bool release = true;
+  bool dismissing = false;
   String? error;
   bool closing = false;
 
@@ -43,62 +43,52 @@ class _MotorStallDialogState extends State<MotorStallDialog> {
         _closeOnce();
         return const SizedBox.shrink();
       }
-      final retry = terminal.view['retry_stall_motor'] == motor;
-      final canRelease =
-          [2, 3].contains(motor) &&
-          terminal.connected &&
-          (terminal.state['pending'] == null || retry) &&
-          terminal.ownTask;
       return PopScope(
         canPop: false,
         child: AlertDialog(
-          title: const Text('摆药机电机堵转'),
+          title: Text('$motor 号电机堵转'),
+          scrollable: true,
           content: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('摆药机的 $motor 号电机堵转，请停止投料并排查。'),
-              if (terminal.phase == 'handlingStall')
-                Text(
-                  retry
-                      ? '上次解除还未收到机器确认。请核对现场后再试。'
-                      : '处理完成并收到机器确认后，将回到当前药物，无需重新开始。',
-                ),
-              CheckboxListTile(
-                contentPadding: EdgeInsets.zero,
-                controlAffinity: ListTileControlAffinity.leading,
-                title: const Text('解除堵转'),
-                value: release,
-                onChanged: terminal.busy
-                    ? null
-                    : (value) => setState(() => release = value!),
+              const Text('请停止投料。请使用设备上的实体按钮解除堵转。'),
+              const SizedBox(height: 16),
+              Image.asset(
+                'assets/icons/stall_button.jpg',
+                width: 400,
+                height: 200,
+                fit: BoxFit.contain,
+                semanticLabel: '设备上的堵转解除按钮位置',
+                errorBuilder: (_, error, stack) =>
+                    const Text('暂无按钮位置照片，请联系现场负责人确认按钮位置。'),
               ),
-              if (release && !canRelease)
-                Text(
-                  ![2, 3].contains(motor)
-                      ? '该电机的解除指令尚未确认，可取消勾选后关闭提醒。'
-                      : '请等待连接及当前命令处理完成；也可取消勾选后关闭提醒。',
-                ),
+              const SizedBox(height: 16),
+              const Text('收起提示不会解除堵转。'),
               if (error != null) Text(error!),
             ],
           ),
           actions: [
             FilledButton(
-              onPressed: terminal.busy || (release && !canRelease)
+              onPressed: terminal.busy || dismissing
                   ? null
                   : () async {
+                      setState(() => dismissing = true);
                       await terminal.action('confirm_stall_notice', {
                         'id': widget.notice['id'],
-                        'release': release,
+                        'release': false,
                       });
                       if (!context.mounted || closing) return;
                       if (terminal.error != null) {
-                        setState(() => error = terminal.error);
+                        setState(() {
+                          dismissing = false;
+                          error = terminal.error;
+                        });
                         return;
                       }
                       _closeOnce();
                     },
-              child: const Text('确定'),
+              child: const Text('收起提示'),
             ).asDialogConfirmation(),
           ],
         ),
