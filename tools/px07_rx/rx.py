@@ -56,13 +56,27 @@ class Frames:
                 self.buf.append(byte)
 
 
+def make_handler(loop, receive, failure):
+    from winrt.windows.storage.streams import DataReader
+
+    def notify(sender, args):
+        try:
+            reader = DataReader.from_buffer(args.characteristic_value)
+            data = bytearray(reader.unconsumed_buffer_length)
+            reader.read_bytes(data)
+            loop.call_soon_threadsafe(receive, sender, bytes(data))
+        except Exception as exc:
+            loop.call_soon_threadsafe(failure, repr(exc))
+    return notify
+
+
 def run(log):
     from uuid import UUID
     from winrt.windows.devices.bluetooth import BluetoothLEDevice, BluetoothCacheMode
     from winrt.windows.devices.enumeration import DeviceInformation
     from winrt.windows.devices.bluetooth.genericattributeprofile import (
         GattClientCharacteristicConfigurationDescriptorValue as Config,
-        GattCommunicationStatus as Status,
+        GattCommunicationStatus as Status, GattCharacteristicProperties as Props,
     )
 
     def record(kind, value):
@@ -76,7 +90,15 @@ def run(log):
             frames = Frames()
             lost = asyncio.Event()
 
-            def receive(_, data, parser=frames, stop=lost):
+            counts = [0, 0]
+
+            def failed(reason, stop=lost):
+                stop.set()
+                record("通知错误", reason)
+
+            def receive(_, data, parser=frames, stop=lost, stats=counts):
+                stats[0] += 1
+                stats[1] += len(data)
                 try:
                     record("RX", data.hex(" ").upper())
                     for kind, text in parser.feed(data):
@@ -103,21 +125,36 @@ def run(log):
                     if result.status != Status.SUCCESS or not result.services:
                         raise RuntimeError("FFE0 " + result.status.name)
                     service = result.services[0]
-                    chars = await service.get_characteristics_for_uuid_async(UUID("0000ffe1" + BASE))
+                    chars = await service.get_characteristics_for_uuid_async(
+                        UUID("0000ffe1" + BASE), BluetoothCacheMode.UNCACHED)
                     if chars.status != Status.SUCCESS or not chars.characteristics:
                         raise RuntimeError("FFE1 " + chars.status.name)
                     rx = chars.characteristics[0]
 
-                    def notify(sender, args, callback=receive):
-                        loop.call_soon_threadsafe(callback, None, bytes(args.characteristic_value))
-
+                    if not rx.characteristic_properties & Props.NOTIFY:
+                        raise RuntimeError("FFE1 不支持通知")
+                    descriptors = await rx.get_descriptors_async(BluetoothCacheMode.UNCACHED)
+                    ccc = next((v for v in descriptors.descriptors if v.uuid == UUID("00002902" + BASE)), None)
+                    if ccc is None:
+                        raise RuntimeError("缺少 2902 通知开关")
+                    notify = make_handler(loop, receive, failed)
                     token = rx.add_value_changed(notify)
-                    status = await rx.write_client_characteristic_configuration_descriptor_async(Config.NOTIFY)
-                    if status != Status.SUCCESS:
-                        raise RuntimeError("订阅失败 " + status.name)
+                    # Reset stale subscription state and verify the physical CCCD, not Windows' cache.
+                    for config, expected in ((Config.NONE, bytes([0, 0])), (Config.NOTIFY, bytes([1, 0]))):
+                        status = await rx.write_client_characteristic_configuration_descriptor_async(config)
+                        if status != Status.SUCCESS:
+                            raise RuntimeError("通知配置失败 " + status.name)
+                        result = await ccc.read_value_async(BluetoothCacheMode.UNCACHED)
+                        if result.status != Status.SUCCESS or bytes(result.value) != expected:
+                            raise RuntimeError("2902 回读不符 " + result.status.name)
+                        record("2902 回读", expected.hex(" "))
                 record("已订阅", "FFE1 等待报文，Ctrl+C 停止")
+                next_check = loop.time() + 10
                 while device.connection_status.name == "CONNECTED" and not lost.is_set():
                     await asyncio.sleep(0.5)
+                    if loop.time() >= next_check:
+                        record("监听中", f"本次连接收到 {counts[0]} 次通知，{counts[1]} 字节")
+                        next_check = loop.time() + 10
                 record("断开", NAME)
             except Exception as exc:
                 record("重试", repr(exc))
