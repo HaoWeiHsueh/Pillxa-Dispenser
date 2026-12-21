@@ -1,0 +1,146 @@
+import asyncio
+from datetime import datetime
+import json
+from pathlib import Path
+import re
+
+NAME = "Pillxa Dispenser 07"
+BASE = "-0000-1000-8000-00805f9b34fb"
+LOGS = Path(__file__).resolve().parent / "logs"
+
+
+def classify(s):
+    for pattern, label in [
+        (r"APPEARED,[^,\s\x00-\x1f\x7f]{1,128}", "条码出现"),
+        (r"DISAPPEARED,[^,\s\x00-\x1f\x7f]{1,128}", "条码移开"),
+        (r"UID:[0-9a-fA-F]{1,64}", "RFID"),
+        (r"stall(?:ed:)?[0-9]+", "电机堵转"),
+        (r"(?:unstalled|stall_cleared):[23]", "解除反馈"),
+        (r"unstalled", "解除反馈（未指定电机）"),
+        (r"number:[0-9]+(?:,\s*|\s+)width:[+-]?[0-9]+(?:\.[0-9]+)?", "计数与宽度"),
+        (r"pills out:[0-9]+", "出药计数"),
+        (r"cleaned pills:[0-9]+", "回收计数"),
+    ]:
+        if re.fullmatch(pattern, s):
+            return label
+    m = re.fullmatch(r"(stalled|stall_cleared):[23]:([1-9][0-9]{0,9})", s)
+    if m and int(m[2]) <= 0xffffffff:
+        return "电机堵转" if m[1] == "stalled" else "解除反馈"
+    return {"ACK": "指令确认", "DONE": "动作完成", "machine init": "初始化",
+            "NO CARD": "未检测到卡", "machine_state:FINISH": "批次结束",
+            "machine_state:CNT_ERR": "计数异常"}.get(s, "未知格式")
+
+
+class Frames:
+    def __init__(self):
+        self.buf = bytearray()
+        self.skipping = False
+
+    def feed(self, data):
+        for byte in data:
+            if self.skipping:
+                if byte == 10:
+                    self.skipping = False
+            elif byte == 10:
+                try:
+                    s = self.buf.removesuffix(b"\r").decode()
+                    yield classify(s), s
+                except UnicodeDecodeError:
+                    yield "编码异常", self.buf.hex(" ")
+                self.buf.clear()
+            elif len(self.buf) == 4096:
+                self.buf.clear()
+                self.skipping = True
+                yield "超长帧", "原始字节见 RX"
+            else:
+                self.buf.append(byte)
+
+
+def run(log):
+    from uuid import UUID
+    from winrt.windows.devices.bluetooth import BluetoothLEDevice, BluetoothCacheMode
+    from winrt.windows.devices.enumeration import DeviceInformation
+    from winrt.windows.devices.bluetooth.genericattributeprofile import (
+        GattClientCharacteristicConfigurationDescriptorValue as Config,
+        GattCommunicationStatus as Status,
+    )
+
+    def record(kind, value):
+        stamp = datetime.now().astimezone().isoformat(timespec="milliseconds")
+        log.write(json.dumps(dict(time=stamp, kind=kind, value=value), ensure_ascii=False) + "\n")
+        log.flush()
+        print(stamp[11:23], kind, repr(value), flush=True)
+
+    async def monitor():
+        while True:
+            frames = Frames()
+            lost = asyncio.Event()
+
+            def receive(_, data, parser=frames, stop=lost):
+                try:
+                    record("RX", data.hex(" ").upper())
+                    for kind, text in parser.feed(data):
+                        record(kind, text)
+                except OSError as exc:
+                    print("记录失败", exc)
+                    stop.set()
+
+            device = service = rx = token = None
+            try:
+                selector = BluetoothLEDevice.get_device_selector_from_pairing_state(True)
+                paired = await DeviceInformation.find_all_async_aqs_filter(selector)
+                matches = [d for d in paired if d.name.strip() == NAME]
+                if len(matches) != 1:
+                    raise RuntimeError(f"已配对同名设备 {len(matches)} 台，需要唯一设备")
+                record("连接中", NAME)
+                loop = asyncio.get_running_loop()
+                async with asyncio.timeout(25):
+                    device = await BluetoothLEDevice.from_id_async(matches[0].id)
+                    if not device:
+                        raise RuntimeError("Windows 无法打开设备")
+                    result = await device.get_gatt_services_for_uuid_async(
+                        UUID("0000ffe0" + BASE), BluetoothCacheMode.UNCACHED)
+                    if result.status != Status.SUCCESS or not result.services:
+                        raise RuntimeError("FFE0 " + result.status.name)
+                    service = result.services[0]
+                    chars = await service.get_characteristics_for_uuid_async(UUID("0000ffe1" + BASE))
+                    if chars.status != Status.SUCCESS or not chars.characteristics:
+                        raise RuntimeError("FFE1 " + chars.status.name)
+                    rx = chars.characteristics[0]
+
+                    def notify(sender, args, callback=receive):
+                        loop.call_soon_threadsafe(callback, None, bytes(args.characteristic_value))
+
+                    token = rx.add_value_changed(notify)
+                    status = await rx.write_client_characteristic_configuration_descriptor_async(Config.NOTIFY)
+                    if status != Status.SUCCESS:
+                        raise RuntimeError("订阅失败 " + status.name)
+                record("已订阅", "FFE1 等待报文，Ctrl+C 停止")
+                while device.connection_status.name == "CONNECTED" and not lost.is_set():
+                    await asyncio.sleep(0.5)
+                record("断开", NAME)
+            except Exception as exc:
+                record("重试", repr(exc))
+            finally:
+                if token is not None:
+                    rx.remove_value_changed(token)
+                if service:
+                    service.close()
+                if device:
+                    device.close()
+                rx = None
+                if frames.buf:
+                    record("未完成帧", frames.buf.hex(" "))
+            await asyncio.sleep(3)
+    try:
+        asyncio.run(monitor())
+    except KeyboardInterrupt:
+        record("停止", NAME)
+
+
+if __name__ == "__main__":
+    LOGS.mkdir(exist_ok=True)
+    path = LOGS / datetime.now().strftime("PX07-%Y%m%d-%H%M%S-%f.jsonl")
+    print("Pillxa RX |", path, flush=True)
+    with path.open("x", encoding="utf-8") as log:
+        run(log)
